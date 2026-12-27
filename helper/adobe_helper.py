@@ -1,42 +1,20 @@
 # Author: Miguel Martinez 
 # Site: https://analystadmin.com/
 
-import jwt
-import datetime
 import requests
-import os
-import pandas as pd
-
-# metascopes
-metascopes = 'ent_analytics_bulk_ingest_sdk'
 
 # URL Endpoints
-imsHost = 'ims-na1.adobelogin.com'
-imsExchange = 'https://ims-na1.adobelogin.com/ims/exchange/jwt'
 discoveryUrl = 'https://analytics.adobe.io/discovery/me'
 analyticsApiUrl = 'https://analytics.adobe.io/api'
-accessTokenEndpoint = 'https://ims-na1.adobelogin.com/ims/exchange/jwt'
+accessTokenEndpoint = 'https://ims-na1.adobelogin.com/ims/token/v3'
 
 
-algorithm = 'RS256'
-
-
-def getToken(org_id, tech_account_id, client_id, client_secret, private_key_path):
-    payload = {
-        'exp': datetime.datetime.utcnow() + datetime.timedelta(seconds=30),
-        'iss': org_id,
-        'sub': tech_account_id,
-        'https://{}/s/{}'.format(imsHost, metascopes): True,
-        'aud': 'https://{}/c/{}'.format(imsHost, client_id)
-
-    }
-    encoded = jwt.encode(payload, readPrivateKey(private_key_path),
-                         algorithm=algorithm)
-
+def getToken(client_id, client_secret, scopes):
     post_payload = {
+        'grant_type': 'client_credentials',
         'client_id': client_id,
         'client_secret': client_secret,
-        'jwt_token': encoded
+        'scope': scopes
     }
 
     r = requests.post(accessTokenEndpoint, data=post_payload)
@@ -56,13 +34,9 @@ def getToken(org_id, tech_account_id, client_id, client_secret, private_key_path
         return {
             'success': False,
             'error_code': r.status_code,
-            'error_description': r.json()['error_description']
+            'error_description': r.json().get('error_description')
         }
 
-
-def readPrivateKey(private_key_path):
-    privatekeyfile = open(os.path.join(os.path.expanduser('~'), private_key_path), 'r')
-    return privatekeyfile.read()
 
 def discoverMe(client_id, access_token):
     r = requests.get(
@@ -80,14 +54,13 @@ def discoverMe(client_id, access_token):
         return {
             'success': False,
             'error_code': r.status_code,
-            'error_description': r.json()['message']
+            'error_description': r.json().get('message')
         }
 
 
 def get_all_calculated_metrics(client_id, access_token, global_company_id, report_suite, metric_name, include_type, owner, tag_names, filterByIds=''):
-    data_type = 'calculated_metrics'
     data_content_array = []
-    page = 1
+    page = 0
     while True:
         overrides = {
             'rsids': report_suite,
@@ -95,10 +68,9 @@ def get_all_calculated_metrics(client_id, access_token, global_company_id, repor
             'includeType': include_type,
             'ownerId': owner,
             'tagNames': tag_names,
-            'filterByIds' : filterByIds
+            'filterByIds': filterByIds,
+            'page': page
         }
-        if page != 1:
-            overrides['page'] = page
 
         payload = getCalculatedMetrics(
             client_id=client_id,
@@ -107,9 +79,16 @@ def get_all_calculated_metrics(client_id, access_token, global_company_id, repor
             overrides=overrides
         )
 
-        if payload['success']:
-            return payload['payload']['content']
-            # code needs to be modified to handle multiple pages...this is the reason for the While True
+        if not payload['success']:
+            raise Exception('Adobe error {}: {}'.format(payload['error_code'], payload['error_description']))
+
+        content = payload['payload']['content']
+        data_content_array.extend(content)
+
+        # Adobe marks the last page with lastPage
+        if payload['payload'].get('lastPage', True) or not content:
+            return data_content_array
+        page += 1
 
 
 def getCalculatedMetrics(client_id, access_token, global_company_id, overrides=None):
@@ -154,5 +133,5 @@ def getCalculatedMetrics(client_id, access_token, global_company_id, overrides=N
         return {
             'success': False,
             'error_code': r.status_code,
-            'error_description': r.json()['message']
+            'error_description': r.json().get('message')
         }
